@@ -82,5 +82,14 @@ frappe.ui.form.on("Service", {
 
                 frm.set_value("service_required", service_required);
                     });  
-                }       
-     });
+                },
+
+    refresh(frm) {
+	    if (!frm.is_new()) {
+                frm.add_custom_button(__('Service Feedback'), () => {
+	            window.open('/service--feedback-/new', '_blank');
+	        },__('Create'));
+        }
+	}            
+                
+});

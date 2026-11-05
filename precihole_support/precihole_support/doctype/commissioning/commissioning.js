@@ -31,6 +31,11 @@ frappe.ui.form.on("Commissioning", {
                     customer: frm.doc.customer,
                     machine_no: frm.doc.machine_no
                 });
+                
+            }, __('Create'));
+
+            frm.add_custom_button(__('Customer Satisfactory Feedback'), () => {
+                window.open('/customer-satisfactory-/new', '_blank');
             }, __('Create'));
         }
     }
