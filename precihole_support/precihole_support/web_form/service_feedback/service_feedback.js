@@ -1,41 +1,371 @@
 
-(function () {
 
-    const FORM = {
-        machine_no: "machine_no",
-        service_no: "service_no",
-        customer: "customer",
-        location: "location",
-        parameters: "parameters"
-    };
+frappe.ready(function () {
 
-    const SERVICE_DOCTYPE = "Service";
+    if (!frappe.web_form) return;
 
-    const SERVICE = {
-        machine_no: "machine_no",
-        customer: "customer",
-        location: "location"
-    };
+    const wf = frappe.web_form;
 
-    const PARAM_FIELD = "parameter";
-
-    const business_properties = [
+    const BUSINESS_PROPERTIES = [
         "Machines - Local",
         "Machines - Export"
     ];
 
-    const parameter_list = [
+    const PARAMETER_LIST = [
         "Rate the service engineers understanding of problems and problem solving.",
         "Rate the responsiveness of the Precihole support team.",
         "The support team recognised the issue and was able to take neccessary action."
     ];
 
     let initialized = false;
+    let is_loading = false;
     let request_id = 0;
-    let loaded_machine = null;
-    let loaded_service = null;
-    let loading = false;
-    let last_machine = null;
+    let loaded_machine = "";
+    let loaded_service = "";
+
+    // =====================================================
+    // GET PARAMETERS FIELD
+    // =====================================================
+
+    function get_parameters_field() {
+        return wf.get_field("parameters");
+    }
+
+    // =====================================================
+    // SET FIELD VALUE
+    // =====================================================
+
+    async function set_field(fieldname, value) {
+
+        const new_value = value ?? "";
+
+        if (wf.get_value(fieldname) !== new_value) {
+            await Promise.resolve(
+                wf.set_value(fieldname, new_value)
+            );
+        }
+    }
+
+    // =====================================================
+    // GET CHILD TABLE ROWS
+    // =====================================================
+
+    function get_parameter_rows() {
+
+        const field = get_parameters_field();
+
+        if (field && field.grid) {
+
+            if (Array.isArray(field.grid.df.data)) {
+                return field.grid.df.data;
+            }
+        }
+
+        return wf.doc.parameters || [];
+    }
+
+    // =====================================================
+    // CLEAR PARAMETERS
+    // =====================================================
+
+    function clear_parameters() {
+
+        const field = get_parameters_field();
+
+        const rows = [];
+
+        wf.doc.parameters = rows;
+
+        if (field && field.grid) {
+
+            field.df.data = rows;
+            field.grid.df.data = rows;
+
+            field.grid.refresh();
+        }
+    }
+
+    // =====================================================
+    // POPULATE PARAMETERS
+    // =====================================================
+
+    function populate_parameters() {
+
+        const field = get_parameters_field();
+
+        if (!field || !field.grid) {
+            return false;
+        }
+
+        const grid = field.grid;
+
+        if (
+            !field.df.options ||
+            typeof grid.add_new_row !== "function"
+        ) {
+            return false;
+        }
+
+        clear_parameters();
+
+        // Identify checkbox fields
+        const child_fields =
+            grid.docfields ||
+            field.df.fields ||
+            [];
+
+        const checkbox_fields = child_fields
+            .filter(df => df.fieldtype === "Check")
+            .map(df => df.fieldname);
+
+        // Add actual grid rows
+        for (const parameter of PARAMETER_LIST) {
+
+            grid.add_new_row();
+
+            const data = grid.df.data || [];
+
+            const row = data[data.length - 1];
+
+            if (!row) {
+                return false;
+            }
+
+            row.parameter = parameter;
+
+            // All checkbox fields start unchecked
+            checkbox_fields.forEach(function (fieldname) {
+                row[fieldname] = 0;
+            });
+        }
+
+        const rows = grid.df.data || [];
+
+        if (rows.length !== PARAMETER_LIST.length) {
+            return false;
+        }
+
+        // Synchronize document and grid
+        wf.doc.parameters = rows;
+        field.df.data = rows;
+        grid.df.data = rows;
+
+        grid.refresh();
+
+        return true;
+    }
+
+    // =====================================================
+    // CLEAR SERVICE DETAILS
+    // =====================================================
+
+    async function clear_service_details() {
+
+        loaded_machine = "";
+        loaded_service = "";
+
+        await set_field("service_no", "");
+        await set_field("customer", "");
+        await set_field("location", "");
+
+        clear_parameters();
+    }
+
+    // =====================================================
+    // FETCH SERVICE DETAILS
+    // =====================================================
+
+    async function fetch_service_details(machine_no) {
+
+        const current_request = ++request_id;
+
+        is_loading = true;
+
+        try {
+
+            // Clear previous data
+            await clear_service_details();
+
+            if (
+                current_request !== request_id ||
+                !machine_no
+            ) {
+                return;
+            }
+
+            // =========================================
+            // FETCH SERVICE RECORD
+            // =========================================
+
+            let service;
+
+            try {
+
+                const response = await frappe.call({
+
+                    method: "frappe.client.get_list",
+
+                    args: {
+                        doctype: "Service",
+
+                        filters: {
+                            machine_no: machine_no
+                        },
+
+                        fields: [
+                            "name",
+                            "customer",
+                            "location"
+                        ],
+
+                        order_by: "creation desc",
+
+                        limit_page_length: 1
+                    }
+                });
+
+                if (
+                    current_request !== request_id ||
+                    wf.get_value("machine_no") !== machine_no
+                ) {
+                    return;
+                }
+
+                const services = response.message || [];
+
+                if (!services.length) {
+
+                    frappe.msgprint({
+                        title: __("Service Not Found"),
+                        message:
+                            "No Service record found for Machine No: " +
+                            frappe.utils.escape_html(machine_no),
+                        indicator: "orange"
+                    });
+
+                    return;
+                }
+
+                service = services[0];
+
+            } catch (error) {
+
+                if (current_request === request_id) {
+
+                    frappe.msgprint({
+                        title: __("Service Lookup Failed"),
+                        message:
+                            "Unable to retrieve the Service record. " +
+                            "Please verify the Service fieldnames and read permissions.",
+                        indicator: "red"
+                    });
+                }
+
+                return;
+            }
+
+            // =========================================
+            // AUTO FILL SERVICE DETAILS
+            // =========================================
+
+            try {
+
+                await set_field(
+                    "service_no",
+                    service.name
+                );
+
+                if (current_request !== request_id) return;
+
+                await set_field(
+                    "customer",
+                    service.customer
+                );
+
+                if (current_request !== request_id) return;
+
+                await set_field(
+                    "location",
+                    service.location
+                );
+
+                if (
+                    current_request !== request_id ||
+                    wf.get_value("machine_no") !== machine_no
+                ) {
+                    return;
+                }
+
+                loaded_machine = machine_no;
+                loaded_service = service.name;
+
+            } catch (error) {
+
+                if (current_request === request_id) {
+
+                    frappe.msgprint({
+                        title: __("Auto-Fill Failed"),
+                        message:
+                            "Service record found, but its details could not be filled in the Web Form.",
+                        indicator: "red"
+                    });
+                }
+
+                return;
+            }
+
+            // =========================================
+            // POPULATE PARAMETERS SEPARATELY
+            // =========================================
+
+            try {
+
+                const success = populate_parameters();
+
+                if (!success) {
+
+                    frappe.msgprint({
+                        title: __("Parameters Error"),
+                        message:
+                            "Service details fetched successfully, " +
+                            "but the Parameters table could not be populated.",
+                        indicator: "orange"
+                    });
+                }
+
+            } catch (error) {
+
+                if (current_request === request_id) {
+
+                    frappe.msgprint({
+                        title: __("Parameters Error"),
+                        message:
+                            "An error occurred while creating the Parameters rows.",
+                        indicator: "orange"
+                    });
+                }
+            }
+
+        } catch (error) {
+
+            if (current_request === request_id) {
+
+                frappe.msgprint({
+                    title: __("Web Form Error"),
+                    message:
+                        "Unable to prepare the Service Feedback Form.",
+                    indicator: "red"
+                });
+            }
+
+        } finally {
+
+            // Always reset loading for the latest request
+            if (current_request === request_id) {
+                is_loading = false;
+            }
+        }
+    }
 
     // =====================================================
     // INITIALIZE WEB FORM
@@ -45,26 +375,16 @@
 
         if (initialized) return;
 
-        if (
-            !window.frappe ||
-            !frappe.web_form ||
-            typeof frappe.web_form.get_field !== "function"
-        ) {
-            return;
-        }
-
-        const web_form = frappe.web_form;
-
         const machine_field =
-            web_form.get_field(FORM.machine_no);
+            wf.get_field("machine_no");
 
         if (!machine_field) return;
 
         initialized = true;
 
-        // =================================================
-        // MACHINE NO FILTER
-        // =================================================
+        // =========================================
+        // MACHINE NO LINK FILTER
+        // =========================================
 
         machine_field.get_query = function () {
 
@@ -75,399 +395,33 @@
                         "Project",
                         "business_property",
                         "in",
-                        business_properties
+                        BUSINESS_PROPERTIES
                     ]
                 ]
             };
         };
 
-        // =================================================
-        // SET FIELD VALUE
-        // =================================================
+        // =========================================
+        // MACHINE NO CHANGE EVENT
+        // =========================================
 
-        async function set_field(fieldname, value) {
+        wf.on("machine_no", function (field, value) {
 
-            const next = value || "";
+            fetch_service_details(value);
 
-            if (
-                (web_form.get_value(fieldname) || "") === next
-            ) {
-                return;
-            }
+        });
 
-            await Promise.resolve(
-                web_form.set_value(fieldname, next)
-            );
-        }
+        // =========================================
+        // VALIDATION BEFORE SAVE
+        // =========================================
 
-        // =================================================
-        // GET PARAMETERS FIELD
-        // =================================================
-
-        function get_parameters_field() {
-
-            return web_form.get_field(
-                FORM.parameters
-            );
-        }
-
-        // =================================================
-        // GET PARAMETER ROWS
-        // =================================================
-
-        function get_parameter_rows() {
-
-            const field = get_parameters_field();
-
-            const doc_rows =
-                web_form.doc[FORM.parameters];
-
-            if (Array.isArray(doc_rows)) {
-                return doc_rows;
-            }
-
-            if (field && field.grid) {
-                return field.grid.df.data || [];
-            }
-
-            return [];
-        }
-
-        // =================================================
-        // SET PARAMETERS
-        // =================================================
-
-        function set_parameters(list) {
-
-            const field = get_parameters_field();
-
-            if (!field || !field.df) {
-                return false;
-            }
-
-            const child_doctype =
-                field.df.options;
-
-            if (!child_doctype || !field.grid) {
-                return false;
-            }
-
-            const parent_doctype =
-                web_form.doctype ||
-                web_form.doc.doctype;
-
-            const parent_name =
-                web_form.doc.name || "";
-
-            const rows = list.map(function (
-                parameter,
-                index
-            ) {
-
-                const row = {
-
-                    doctype: child_doctype,
-
-                    name:
-                        "new-" +
-                        Date.now() +
-                        "-" +
-                        index,
-
-                    __islocal: 1,
-
-                    parent: parent_name,
-
-                    parenttype: parent_doctype,
-
-                    parentfield: FORM.parameters,
-
-                    idx: index + 1
-
-                };
-
-                row[PARAM_FIELD] = parameter;
-
-                return row;
-
-            });
-
-            web_form.doc[FORM.parameters] = rows;
-
-            field.df.data = rows;
-
-            field.grid.df.data = rows;
-
-            field.grid.refresh();
-
-            return true;
-        }
-
-        // =================================================
-        // CLEAR SERVICE DETAILS
-        // =================================================
-
-        async function clear_details() {
-
-            loaded_machine = null;
-            loaded_service = null;
-
-            await set_field(
-                FORM.service_no,
-                ""
-            );
-
-            await set_field(
-                FORM.customer,
-                ""
-            );
-
-            await set_field(
-                FORM.location,
-                ""
-            );
-
-            set_parameters([]);
-        }
-
-        // =================================================
-        // FETCH SERVICE DETAILS
-        // =================================================
-
-        async function load_service(machine_no) {
-
-            const current_request = ++request_id;
-
-            loading = true;
-
-            try {
-
-                await clear_details();
-
-                if (
-                    current_request !== request_id
-                ) {
-                    return;
-                }
-
-                if (!machine_no) {
-                    return;
-                }
-
-                const filters = {};
-
-                filters[SERVICE.machine_no] =
-                    machine_no;
-
-                const response = await frappe.call({
-
-                    method: "frappe.client.get_list",
-
-                    args: {
-
-                        doctype: SERVICE_DOCTYPE,
-
-                        filters: filters,
-
-                        fields: [
-                            "name",
-                            SERVICE.customer,
-                            SERVICE.location
-                        ],
-
-                        order_by: "creation desc",
-
-                        limit_page_length: 1
-
-                    }
-
-                });
-
-                if (
-                    current_request !== request_id ||
-                    web_form.get_value(FORM.machine_no) !==
-                    machine_no
-                ) {
-                    return;
-                }
-
-                const services =
-                    response.message || [];
-
-                if (!services.length) {
-
-                    frappe.msgprint({
-                        title: "Service Not Found",
-                        message:
-                            "No Service record found for Machine No: " +
-                            frappe.utils.escape_html(machine_no),
-                        indicator: "orange"
-                    });
-
-                    return;
-                }
-
-                const service = services[0];
-
-                // =========================================
-                // AUTO FILL SERVICE DETAILS
-                // =========================================
-
-                const details = [
-                    [
-                        FORM.service_no,
-                        service.name
-                    ],
-                    [
-                        FORM.customer,
-                        service[SERVICE.customer]
-                    ],
-                    [
-                        FORM.location,
-                        service[SERVICE.location]
-                    ]
-                ];
-
-                for (const item of details) {
-
-                    if (
-                        current_request !== request_id
-                    ) {
-                        return;
-                    }
-
-                    await set_field(
-                        item[0],
-                        item[1]
-                    );
-                }
-
-                if (
-                    current_request !== request_id ||
-                    web_form.get_value(FORM.machine_no) !==
-                    machine_no
-                ) {
-                    return;
-                }
-
-                // =========================================
-                // POPULATE PARAMETERS
-                // =========================================
-
-                const populated =
-                    set_parameters(parameter_list);
-
-                if (!populated) {
-
-                    frappe.msgprint({
-                        title: "Parameters Missing",
-                        message:
-                            "Unable to populate Parameters. Please check the Web Form child table configuration.",
-                        indicator: "red"
-                    });
-
-                    return;
-                }
-
-                loaded_machine = machine_no;
-                loaded_service = service.name;
-
-            } catch (error) {
-
-                if (
-                    current_request !== request_id
-                ) {
-                    return;
-                }
-
-                frappe.msgprint({
-                    title: "Service Fetch Failed",
-                    message:
-                        "Unable to fetch Service details. Please verify the Service record and read permissions.",
-                    indicator: "red"
-                });
-
-            } finally {
-
-                if (
-                    current_request === request_id
-                ) {
-                    loading = false;
-                }
-
-            }
-        }
-
-        // =================================================
-        // MACHINE NO CHANGE HANDLER
-        // =================================================
-
-        function handle_machine_change(value) {
-
-            const machine_no = value || "";
-
-            if (
-                machine_no === last_machine
-            ) {
-                return;
-            }
-
-            last_machine = machine_no;
-
-            load_service(machine_no);
-        }
-
-        // =================================================
-        // WEB FORM FIELD EVENT
-        // =================================================
-
-        web_form.on(
-            FORM.machine_no,
-            function (field, value) {
-
-                handle_machine_change(value);
-
-            }
-        );
-
-        // =================================================
-        // FALLBACK LINK FIELD EVENT
-        // =================================================
-
-        if (
-            machine_field.$input &&
-            typeof machine_field.$input.on ===
-            "function"
-        ) {
-
-            machine_field.$input.on(
-                "awesomplete-selectcomplete change blur",
-                function () {
-
-                    setTimeout(function () {
-
-                        handle_machine_change(
-                            web_form.get_value(
-                                FORM.machine_no
-                            )
-                        );
-
-                    }, 100);
-
-                }
-            );
-        }
-
-        // =================================================
-        // VALIDATE BEFORE SAVE
-        // =================================================
-
-        web_form.validate = function () {
+        wf.validate = function () {
 
             const machine_no =
-                web_form.get_value(
-                    FORM.machine_no
-                );
+                wf.get_value("machine_no");
+
+            const service_no =
+                wf.get_value("service_no");
 
             if (!machine_no) {
 
@@ -478,19 +432,14 @@
                 return false;
             }
 
-            if (loading) {
+            if (is_loading) {
 
                 frappe.msgprint(
-                    "Service details are loading. Please try again."
+                    "Service details are still loading."
                 );
 
                 return false;
             }
-
-            const service_no =
-                web_form.get_value(
-                    FORM.service_no
-                );
 
             if (
                 !service_no ||
@@ -499,11 +448,15 @@
             ) {
 
                 frappe.msgprint(
-                    "No valid Service record loaded for the selected Machine No."
+                    "Valid Service details are not available. Please select Machine No again."
                 );
 
                 return false;
             }
+
+            // =====================================
+            // VALIDATE PARAMETERS
+            // =====================================
 
             const parameter_field =
                 get_parameters_field();
@@ -514,7 +467,7 @@
             ) {
 
                 frappe.msgprint(
-                    "Parameters child table is not available."
+                    "Parameters table is unavailable."
                 );
 
                 return false;
@@ -525,11 +478,11 @@
 
             if (
                 parameters.length !==
-                parameter_list.length
+                PARAMETER_LIST.length
             ) {
 
                 frappe.msgprint(
-                    "All three Parameters must be populated before saving."
+                    "All three Parameters must be present."
                 );
 
                 return false;
@@ -537,73 +490,81 @@
 
             for (
                 let i = 0;
-                i < parameter_list.length;
+                i < PARAMETER_LIST.length;
                 i++
             ) {
 
                 if (
                     !parameters[i] ||
-                    parameters[i][PARAM_FIELD] !==
-                    parameter_list[i]
+                    parameters[i].parameter !==
+                    PARAMETER_LIST[i]
                 ) {
 
                     frappe.msgprint(
-                        "Parameter " +
-                        (i + 1) +
-                        " is missing or incorrect."
+                        "Parameter data is missing or incorrect."
                     );
 
                     return false;
                 }
             }
 
-            // Synchronize child table
-            web_form.doc[FORM.parameters] =
-                parameters;
+            // Keep submitted child data synchronized
+            wf.doc.parameters = parameters;
 
-            parameter_field.df.data =
-                parameters;
+            parameter_field.df.data = parameters;
+            parameter_field.grid.df.data = parameters;
 
-            parameter_field.grid.df.data =
-                parameters;
+            // Verify the actual Web Form values
+            const values = wf.get_values();
+
+            if (
+                !Array.isArray(values.parameters) ||
+                values.parameters.length !==
+                PARAMETER_LIST.length
+            ) {
+
+                frappe.msgprint({
+                    title: __("Parameters Not Ready"),
+                    message:
+                        "Parameters are not included in the Web Form submission.",
+                    indicator: "red"
+                });
+
+                return false;
+            }
 
             return true;
         };
 
-        // =================================================
-        // LOAD EXISTING MACHINE
-        // =================================================
+        // =========================================
+        // FETCH EXISTING MACHINE
+        // =========================================
 
         const initial_machine =
-            web_form.get_value(
-                FORM.machine_no
-            );
+            wf.get_value("machine_no");
 
-        if (initial_machine) {
-
-            handle_machine_change(
-                initial_machine
-            );
+        // Do not overwrite answers on an existing record
+        if (
+            initial_machine &&
+            !wf.doc.name
+        ) {
+            fetch_service_details(initial_machine);
         }
-
     }
 
-    // =====================================================
-    // WAIT FOR WEB FORM INITIALIZATION
-    // =====================================================
+    // Initialize immediately when fields are ready
+    initialize();
 
-    const timer = setInterval(function () {
+    // Also initialize after Web Form load
+    const previous_after_load = wf.after_load;
 
-        initialize();
+    wf.after_load = function () {
 
-        if (initialized) {
-            clearInterval(timer);
+        if (typeof previous_after_load === "function") {
+            previous_after_load.apply(this, arguments);
         }
 
-    }, 200);
+        initialize();
+    };
 
-    setTimeout(function () {
-        clearInterval(timer);
-    }, 15000);
-
-})();
+});

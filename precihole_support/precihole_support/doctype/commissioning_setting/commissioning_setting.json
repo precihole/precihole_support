@@ -1,0 +1,63 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-12-03 10:01:25.544321",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "email_settings_section",
+  "default_recipients",
+  "default_cc",
+  "allow_manual_email_entry"
+ ],
+ "fields": [
+  {
+   "fieldname": "email_settings_section",
+   "fieldtype": "Section Break",
+   "label": "Email Settings"
+  },
+  {
+   "fieldname": "default_recipients",
+   "fieldtype": "Small Text",
+   "label": "Default Recipients"
+  },
+  {
+   "fieldname": "default_cc",
+   "fieldtype": "Small Text",
+   "label": "Default CC"
+  },
+  {
+   "default": "0",
+   "fieldname": "allow_manual_email_entry",
+   "fieldtype": "Check",
+   "label": "Allow Manual Email Entry"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-03 10:20:36.227980",
+ "modified_by": "Administrator",
+ "module": "Precihole Support",
+ "name": "Commissioning Setting",
+ "owner": "aditya@preciholesports.com",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
